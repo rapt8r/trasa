@@ -306,7 +306,9 @@ func engineLogRow(at time: Date, waitMs: Int?, command: String, reply: String?, 
             unit = parameter.unit
         }
     }
-    let raw = reply.map { elmLines($0).joined(separator: " | ") } ?? "(brak odpowiedzi)"
+    var raw = reply.map { elmLines($0).joined(separator: " | ") } ?? "(brak odpowiedzi)"
+    // The text comes from the adapter: a spreadsheet must not run it as a formula.
+    if let first = raw.unicodeScalars.first, "=+-@\t".unicodeScalars.contains(first) { raw = "'" + raw }
     return [engineLogStamp(time), waitMs.map(String.init) ?? "", command, name, value, unit,
             "\"" + raw.replacingOccurrences(of: "\"", with: "\"\"") + "\""].joined(separator: ",")
 }

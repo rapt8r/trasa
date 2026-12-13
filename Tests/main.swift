@@ -497,6 +497,7 @@ precondition(engineLogRow(at: logTime, waitMs: 9, command: "0103", reply: "7E8 0
 precondition(engineLogRow(at: logTime, waitMs: nil, command: "", reply: "a, \"b\"", ecu: "7E8").hasSuffix(",,,,,,\"a, \"\"b\"\"\""))
 precondition(engineLogRow(at: logTime, waitMs: 3000, command: "010C", reply: nil, ecu: "7E8").hasSuffix("\"(brak odpowiedzi)\""))
 
+precondition(engineLogRow(at: logTime, waitMs: 1, command: "ATZ", reply: "=1+1\r", ecu: "7E8").hasSuffix(",\"'=1+1\""), "no formulas")
 precondition(looksLikeOBDAdapter("IOS-Vlink") && looksLikeOBDAdapter("Vgate iCar2") && looksLikeOBDAdapter("OBDII"))
 precondition(!looksLikeOBDAdapter("AirPods Pro") && !looksLikeOBDAdapter("Mi Band"))
 print("OK")
