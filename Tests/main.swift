@@ -489,6 +489,14 @@ precondition(obdParameters.values.allSatisfy { !$0.name.contains(",") && !$0.uni
 let monthsWithCar = summarize([Trip(url: URL(fileURLWithPath: "/a.jsonl"), points: driven)], by: .month)
 precondition(abs(monthsWithCar[0].carLitres - 0.1) < 1e-9 && abs(monthsWithCar[0].carDistance - 2000) < 5)
 
+// Engine log rows
+let logTime = Date(timeIntervalSince1970: 1000.25)
+let rpmRow = engineLogRow(at: logTime, waitMs: 42, command: "010C", reply: "7E8 04 41 0C 1F 40\r", ecu: "7E8")
+precondition(rpmRow.hasPrefix(engineLogStamp(logTime) + ",42,010C,Obroty silnika,2000.000,obr./min,\"7E8 04") && engineLogStamp(logTime).contains(".250"), rpmRow)
+precondition(engineLogRow(at: logTime, waitMs: 9, command: "0103", reply: "7E8 04 41 03 02 00\r", ecu: "7E8").contains(",0103,PID 0x03,,,\"7E8"))
+precondition(engineLogRow(at: logTime, waitMs: nil, command: "", reply: "a, \"b\"", ecu: "7E8").hasSuffix(",,,,,,\"a, \"\"b\"\"\""))
+precondition(engineLogRow(at: logTime, waitMs: 3000, command: "010C", reply: nil, ecu: "7E8").hasSuffix("\"(brak odpowiedzi)\""))
+
 precondition(looksLikeOBDAdapter("IOS-Vlink") && looksLikeOBDAdapter("Vgate iCar2") && looksLikeOBDAdapter("OBDII"))
 precondition(!looksLikeOBDAdapter("AirPods Pro") && !looksLikeOBDAdapter("Mi Band"))
 print("OK")

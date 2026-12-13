@@ -1171,6 +1171,7 @@ struct StatsView: View {
 /// Finds the OBD adapter, shows what the car reports and its live values. Read-only.
 struct CarView: View {
     @EnvironmentObject var obd: OBDAdapter
+    @State private var engineLogs: [URL] = []
 
     var body: some View {
         List {
@@ -1256,6 +1257,24 @@ struct CarView: View {
                 }
             }
 
+            if !engineLogs.isEmpty {
+                Section {
+                    ForEach(engineLogs, id: \.self) { url in
+                        ShareLink(item: url) {
+                            Label(url.deletingPathExtension().lastPathComponent, systemImage: "waveform.path.ecg")
+                        }
+                    }
+                    .onDelete { rows in
+                        for row in rows { try? FileManager.default.removeItem(at: engineLogs[row]) }
+                        engineLogs = OBDAdapter.engineLogs()
+                    }
+                } header: {
+                    Text("Dziennik silnika")
+                } footer: {
+                    Text("Każda odpowiedź auta z czasem co do milisekundy, jeden plik CSV na dzień. Dotknij, żeby wysłać; przesuń w lewo, żeby usunąć.")
+                }
+            }
+
             Section {
                 NavigationLink(value: Route.carLog) { Label("Dziennik połączenia", systemImage: "doc.text") }
             } footer: {
@@ -1264,6 +1283,7 @@ struct CarView: View {
         }
         .listSectionSpacing(.compact)
         .contentMargins(.top, 8, for: .scrollContent)
+        .onChange(of: obd.state, initial: true) { engineLogs = OBDAdapter.engineLogs() }
         .navigationTitle("Samochód")
         .navigationBarTitleDisplayMode(.inline)
         // Looked at: the sign on the map goes away until the car reports a different set of codes.

@@ -1,6 +1,7 @@
 import Combine
 import CoreBluetooth
 import Foundation
+import UIKit
 
 /// Connection to an ELM327-compatible Bluetooth LE adapter in the car's OBD socket.
 ///
@@ -80,6 +81,38 @@ final class OBDAdapter: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private var engine = "7E8"
     private var adapterName = ""
     private var failedAt = Date.distantPast
+    private var logFile: FileHandle?
+    private var replyAt = Date()
+
+    // MARK: Engine log file
+
+    private static let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+
+    /// Saved engine logs, newest first. One file a day; reconnecting appends to it.
+    static func engineLogs() -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("silnik-") && $0.pathExtension == "csv" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    private func openLog() {
+        closeLog()
+        let url = Self.documents.appendingPathComponent("silnik-\(engineLogStamp(Date()).prefix(10)).csv")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: Data((engineLogHeader + "\n").utf8))
+        }
+        logFile = try? FileHandle(forWritingTo: url)
+        _ = try? logFile?.seekToEnd()
+    }
+
+    private func closeLog() {
+        try? logFile?.close()
+        logFile = nil
+    }
+
+    private func writeLog(_ row: String) {
+        try? logFile?.write(contentsOf: Data((row + "\n").utf8))
+    }
 
     // MARK: Scanning and connecting
 
@@ -182,10 +215,13 @@ final class OBDAdapter: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         car.clear()
         rate = 0
         state = .idle
+        if logFile != nil { note("Rozłączono") }
+        closeLog()
     }
 
     private func fail(_ message: String) {
         note("BŁĄD: " + message)
+        closeLog()
         session?.cancel()
         session = nil
         if let peripheral { central?.cancelPeripheralConnection(peripheral) }
@@ -206,6 +242,10 @@ final class OBDAdapter: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private func note(_ line: String) {
         log.append(line)
         if log.count > Self.maxLogLines { log.removeFirst(log.count - Self.maxLogLines) }
+        // Commands and replies go to the file from `command`, with their timing.
+        if !line.hasPrefix("→"), !line.hasPrefix("←") {
+            writeLog(engineLogRow(at: Date(), waitMs: nil, command: "", reply: line, ecu: engine))
+        }
     }
 
     // MARK: CBCentralManagerDelegate
@@ -319,6 +359,7 @@ final class OBDAdapter: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         if let prompt = buffer.firstIndex(of: ">") {
             let reply = String(buffer[..<prompt])
             buffer = ""
+            replyAt = Date()
             finish(reply)
         }
     }
@@ -339,6 +380,7 @@ final class OBDAdapter: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         commandID += 1
         let id = commandID
         if logCommands { note("→ " + text) }
+        let sentAt = Date()
         let reply: String? = await withCheckedContinuation { continuation in
             pending = continuation
             let type: CBCharacteristicWriteType = tx.properties.contains(.write) ? .withResponse : .withoutResponse
@@ -348,6 +390,9 @@ final class OBDAdapter: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                 self.finish(nil)
             }
         }
+        let at = reply == nil ? Date() : replyAt
+        writeLog(engineLogRow(at: at, waitMs: Int((at.timeIntervalSince(sentAt) * 1000).rounded()),
+                              command: text, reply: reply, ecu: engine))
         if logCommands {
             note("← " + (reply.map { elmLines($0).joined(separator: " | ") } ?? "(brak odpowiedzi)"))
         }
@@ -374,6 +419,7 @@ final class OBDAdapter: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @MainActor
     private func runSession() async {
         logCommands = true
+        openLog()
         state = .reading("Uruchamiam adapter…")
         guard let reset = await command("ATZ", timeout: 6) else {
             fail("Urządzenie nie odpowiada na polecenia adaptera OBD.")
@@ -453,7 +499,7 @@ final class OBDAdapter: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         ]
         self.codes = codes.prefix(maxTroubleCodes).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         note("Obsługiwane parametry (\(dataPIDs.count)): " + hexString(dataPIDs))
-        note("Koniec rozpoznania. Dalej tylko odczyt wartości na żywo (nie jest zapisywany w dzienniku).")
+        note("Koniec rozpoznania. Dalej tylko odczyt wartości na żywo (zapisywany w dzienniku silnika).")
         if let peripheral {
             // Remembered from here on: next time it connects by itself.
             UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: Self.adapterIDKey)
@@ -461,9 +507,12 @@ final class OBDAdapter: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         }
         state = .ready
         logCommands = false
+        // A locked screen would end the connection, and the log with it, unless a trip is recording.
+        UIApplication.shared.isIdleTimerDisabled = true
 
         // Live values: engine speed, road speed and fuel flow every round, the rest one per round in turn.
-        let live = dataPIDs.filter { obdParameters[$0] != nil }
+        // All the car supports, decoded or not: the engine log keeps the raw answers.
+        let live = dataPIDs
         var silent = 0
         var answered = 0
         var round = 0

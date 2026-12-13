@@ -279,6 +279,38 @@ func hexString(_ bytes: [UInt8]) -> String {
     bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
 }
 
+// MARK: Engine log: everything said to the car, one CSV row each
+
+let engineLogHeader = "czas,czekanie_ms,polecenie,parametr,wartosc,jednostka,odpowiedz"
+
+private let engineLogTime: ISO8601DateFormatter = {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    f.timeZone = .current
+    return f
+}()
+
+/// Local time with milliseconds: "2026-12-13T10:05:00.123+01:00".
+func engineLogStamp(_ time: Date) -> String { engineLogTime.string(from: time) }
+
+/// One row. `time` is when the reply arrived, `waitMs` how long after the request. A row without a
+/// command is an event (connected, lost) with its text in the last column.
+func engineLogRow(at time: Date, waitMs: Int?, command: String, reply: String?, ecu: String) -> String {
+    var name = "", value = "", unit = ""
+    if command.count == 4, command.hasPrefix("01"), let pid = UInt8(command.dropFirst(2), radix: 16) {
+        let parameter = obdParameters[pid]
+        name = parameter?.name ?? "PID 0x" + command.dropFirst(2)
+        if let parameter, let reply, case .frames(let frames) = parseELM(reply),
+           let data = pidData(frames, pid: pid, ecu: ecu), let v = parameter.decode(data) {
+            value = String(format: "%.3f", v)
+            unit = parameter.unit
+        }
+    }
+    let raw = reply.map { elmLines($0).joined(separator: " | ") } ?? "(brak odpowiedzi)"
+    return [engineLogStamp(time), waitMs.map(String.init) ?? "", command, name, value, unit,
+            "\"" + raw.replacingOccurrences(of: "\"", with: "\"\"") + "\""].joined(separator: ",")
+}
+
 // MARK: Trouble codes (service 03, read only)
 
 /// Codes from a CAN answer to service 03: "43 <count> <two bytes per code>...".
