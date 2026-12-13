@@ -507,8 +507,6 @@ final class OBDAdapter: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         }
         state = .ready
         logCommands = false
-        // A locked screen would end the connection, and the log with it, unless a trip is recording.
-        UIApplication.shared.isIdleTimerDisabled = true
 
         // Live values: engine speed, road speed and fuel flow every round, the rest one per round in turn.
         // All the car supports, decoded or not: the engine log keeps the raw answers.
@@ -519,6 +517,9 @@ final class OBDAdapter: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         var windowStart = Date()
         while !Task.isCancelled, state == .ready, !live.isEmpty {
             round += 1
+            // A locked screen would end the connection, and the log with it, unless a trip is recording.
+            // ponytail: set every round because Recorder clears it on stop; it stays on until the next stop or a manual lock.
+            UIApplication.shared.isIdleTimerDisabled = true
             for pid in pollRound(live, round: round) {
                 guard !Task.isCancelled, state == .ready else { return }
                 if await read(pid) {
